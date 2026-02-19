@@ -1,0 +1,222 @@
+import fs from "fs";
+import path from "path";
+import { PATHS } from "./config";
+import type {
+  CronJob,
+  MissionControlState,
+  OpportunityEntry,
+  DropQueue,
+  ActivityEvent,
+  HealthStatus,
+  PipelineStage,
+} from "./types";
+
+function readJSON<T>(filePath: string): T | null {
+  try {
+    const raw = fs.readFileSync(filePath, "utf-8");
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function readJSONL<T>(filePath: string, limit = 500): T[] {
+  try {
+    const raw = fs.readFileSync(filePath, "utf-8");
+    const lines = raw.trim().split("\n").slice(-limit);
+    return lines.map((l) => JSON.parse(l) as T);
+  } catch {
+    return [];
+  }
+}
+
+// ---- Individual readers ----
+
+export function readCronJobs(): CronJob[] {
+  const data = readJSON<{ version: number; jobs: CronJob[] }>(PATHS.cronJobs);
+  return data?.jobs ?? [];
+}
+
+export function readMissionControlState(): MissionControlState | null {
+  return readJSON<MissionControlState>(PATHS.missionControlState);
+}
+
+export function readOpportunityLog(limit = 200): OpportunityEntry[] {
+  return readJSONL<OpportunityEntry>(PATHS.opportunityLog, limit);
+}
+
+export function readDropQueue(): DropQueue | null {
+  return readJSON<DropQueue>(PATHS.dropQueue);
+}
+
+export function readGatewayErrors(limit = 50): string[] {
+  try {
+    const raw = fs.readFileSync(PATHS.gatewayErrorLog, "utf-8");
+    return raw.trim().split("\n").slice(-limit);
+  } catch {
+    return [];
+  }
+}
+
+export function readMemoryFiles(): { name: string; content: string; modified: number }[] {
+  try {
+    const files = fs.readdirSync(PATHS.memoryDir);
+    return files
+      .filter((f) => f.endsWith(".md") || f.endsWith(".json") || f.endsWith(".jsonl"))
+      .map((f) => {
+        const fullPath = path.join(PATHS.memoryDir, f);
+        const stat = fs.statSync(fullPath);
+        const content = fs.readFileSync(fullPath, "utf-8");
+        return { name: f, content: content.slice(0, 5000), modified: stat.mtimeMs };
+      })
+      .sort((a, b) => b.modified - a.modified);
+  } catch {
+    return [];
+  }
+}
+
+// ---- Composite readers for panels ----
+
+export function buildActivityTimeline(): ActivityEvent[] {
+  const events: ActivityEvent[] = [];
+
+  // Cron job runs
+  const jobs = readCronJobs();
+  for (const job of jobs) {
+    if (job.state.lastRunAtMs) {
+      events.push({
+        timestamp: new Date(job.state.lastRunAtMs).toISOString(),
+        type: "cron",
+        title: job.name,
+        detail: `${job.state.lastStatus === "ok" ? "Completed" : "Failed"} in ${Math.round(job.state.lastDurationMs / 1000)}s`,
+        severity: job.state.lastStatus === "ok" ? "info" : "error",
+      });
+    }
+  }
+
+  // Opportunity discoveries
+  const opps = readOpportunityLog(50);
+  for (const opp of opps) {
+    events.push({
+      timestamp: opp.ts,
+      type: "opportunity",
+      title: `${opp.decision_tag}: ${opp.subject}`,
+      detail: `Scores: opp=${opp.scores.opportunity} truth=${opp.scores.truth} exec=${opp.scores.execution} risk=${opp.scores.risk}`,
+      severity: opp.decision_tag === "REQUIRES_APPROVAL" ? "warning" : "info",
+    });
+  }
+
+  // Mission control interactions
+  const state = readMissionControlState();
+  if (state?.interaction_states) {
+    for (const [key, val] of Object.entries(state.interaction_states)) {
+      events.push({
+        timestamp: val.ts,
+        type: "interaction",
+        title: `Action: ${val.action}`,
+        detail: val.summary,
+        severity: "info",
+      });
+    }
+  }
+
+  // Sort newest first
+  events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  return events.slice(0, 100);
+}
+
+export function buildPipelineStages(): PipelineStage[] {
+  const opps = readOpportunityLog(400);
+  const state = readMissionControlState();
+  const dropQueue = readDropQueue();
+
+  const stages: Record<string, PipelineStage> = {
+    intake: { name: "Intake", count: 0, items: [] },
+    enriched: { name: "Enriched", count: 0, items: [] },
+    reviewed: { name: "Reviewed", count: 0, items: [] },
+    approved: { name: "Approved", count: 0, items: [] },
+    acted: { name: "Acted", count: 0, items: [] },
+  };
+
+  // Drop queue = intake
+  if (dropQueue) {
+    stages.intake.count = dropQueue.queue.length;
+    stages.intake.items = dropQueue.queue.slice(0, 10).map((d) => ({
+      id: d.id,
+      subject: d.message_content.slice(0, 80),
+      ts: d.enqueue_ts,
+    }));
+  }
+
+  // Opportunity log entries by decision_tag
+  for (const opp of opps) {
+    if (opp.decision_tag === "MONITOR" || opp.decision_tag === "INVESTIGATE") {
+      stages.enriched.count++;
+      if (stages.enriched.items.length < 10)
+        stages.enriched.items.push({ id: opp.id, subject: opp.subject, ts: opp.ts });
+    }
+    if (opp.decision_tag === "REQUIRES_APPROVAL") {
+      stages.reviewed.count++;
+      if (stages.reviewed.items.length < 10)
+        stages.reviewed.items.push({ id: opp.id, subject: opp.subject, ts: opp.ts });
+    }
+  }
+
+  // Approved items from state
+  if (state?.opportunity_states) {
+    for (const [key, val] of Object.entries(state.opportunity_states)) {
+      if (val.status === "approved") {
+        stages.approved.count++;
+        if (stages.approved.items.length < 10) {
+          const subject = key.split("|")[1] || key.split("|")[0];
+          stages.approved.items.push({ id: key, subject, ts: val.updated_at });
+        }
+      }
+    }
+  }
+
+  return Object.values(stages);
+}
+
+export async function checkHealth(): Promise<HealthStatus> {
+  // Check Ollama
+  let ollamaUp = false;
+  let ollamaModels: string[] = [];
+  try {
+    const res = await fetch("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      ollamaUp = true;
+      const data = await res.json();
+      ollamaModels = (data.models || []).map((m: { name: string }) => m.name);
+    }
+  } catch {
+    ollamaUp = false;
+  }
+
+  // Cron job health
+  const jobs = readCronJobs();
+  const enabledJobs = jobs.filter((j) => j.enabled);
+  const erroredJobs = enabledJobs.filter((j) => j.state.lastStatus === "error");
+
+  // Recent gateway errors
+  const errors = readGatewayErrors(100);
+  const oneHourAgo = Date.now() - 3600000;
+  const recentErrors = errors.filter((line) => {
+    const match = line.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+    if (match) {
+      return new Date(match[0]).getTime() > oneHourAgo;
+    }
+    return false;
+  }).length;
+
+  return {
+    ollama: { up: ollamaUp, models: ollamaModels },
+    cronJobs: {
+      total: jobs.length,
+      enabled: enabledJobs.length,
+      errored: erroredJobs.length,
+      lastErrors: erroredJobs.map((j) => ({ name: j.name, error: j.state.lastError || "unknown" })),
+    },
+    gateway: { recentErrors },
+  };
+}
