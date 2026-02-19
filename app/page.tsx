@@ -1,41 +1,35 @@
 import DashboardLayout from "@/components/DashboardLayout";
 import SystemHealth from "@/components/SystemHealth";
+import ActivityTimeline from "@/components/ActivityTimeline";
+import ScheduleCalendar from "@/components/ScheduleCalendar";
+import PortfolioPanel from "@/components/PortfolioPanel";
+import OpportunityPipeline from "@/components/OpportunityPipeline";
+import ApprovalsQueue from "@/components/ApprovalsQueue";
+import MemoryExplorer from "@/components/MemoryExplorer";
 
 export default function Dashboard() {
   return (
     <DashboardLayout>
       <div className="grid grid-cols-12 gap-4">
-        {/* Left column: Activity + Pipeline */}
+        {/* Left column */}
         <div className="col-span-8 space-y-4">
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-64 flex items-center justify-center text-gray-500">
-            Activity Timeline (coming next)
-          </div>
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-48 flex items-center justify-center text-gray-500">
-            Opportunity Pipeline (coming soon)
-          </div>
+          <ActivityTimeline />
+          <OpportunityPipeline />
         </div>
 
-        {/* Right column: Health + Portfolio + Approvals */}
+        {/* Right column */}
         <div className="col-span-4 space-y-4">
           <SystemHealth />
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-40 flex items-center justify-center text-gray-500">
-            Portfolio & P&L (coming next)
-          </div>
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-40 flex items-center justify-center text-gray-500">
-            Pending Approvals (coming soon)
-          </div>
+          <PortfolioPanel />
+          <ApprovalsQueue />
         </div>
 
-        {/* Full width bottom row */}
+        {/* Bottom row */}
         <div className="col-span-6">
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-48 flex items-center justify-center text-gray-500">
-            Memory Explorer (coming soon)
-          </div>
+          <MemoryExplorer />
         </div>
         <div className="col-span-6">
-          <div className="bg-surface-800 rounded-xl p-5 border border-surface-600 h-48 flex items-center justify-center text-gray-500">
-            Schedule (coming soon)
-          </div>
+          <ScheduleCalendar />
         </div>
       </div>
     </DashboardLayout>
