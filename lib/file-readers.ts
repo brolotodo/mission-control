@@ -9,6 +9,7 @@ import type {
   ActivityEvent,
   HealthStatus,
   PipelineStage,
+  PipelineOverview,
 } from "./types";
 
 function readJSON<T>(filePath: string): T | null {
@@ -176,6 +177,87 @@ export function buildPipelineStages(): PipelineStage[] {
   }
 
   return Object.values(stages);
+}
+
+export function buildPipelineOverview(): PipelineOverview {
+  const opps = readOpportunityLog(500);
+  const state = readMissionControlState();
+  const dropQueue = readDropQueue();
+
+  // Sources
+  const discovered = opps.filter((o) => o.mode === "discover").length;
+  const queueDigest = opps.filter((o) => o.mode === "queue_digest").length;
+  const curated = opps.filter((o) => o.lane === "curated").length;
+  const dropQueueCount = dropQueue?.queue.length ?? 0;
+  const oldestDrop = dropQueue?.queue.length
+    ? dropQueue.queue.reduce((oldest, d) =>
+        d.enqueue_ts < oldest ? d.enqueue_ts : oldest, dropQueue.queue[0].enqueue_ts)
+    : null;
+
+  // Triage breakdown
+  const triage = { monitor: 0, investigate: 0, requiresApproval: 0, ignore: 0, total: opps.length };
+  for (const opp of opps) {
+    if (opp.decision_tag === "MONITOR") triage.monitor++;
+    else if (opp.decision_tag === "INVESTIGATE") triage.investigate++;
+    else if (opp.decision_tag === "REQUIRES_APPROVAL") triage.requiresApproval++;
+    else if (opp.decision_tag === "IGNORE") triage.ignore++;
+  }
+
+  // Decisions
+  let approved = 0;
+  if (state?.opportunity_states) {
+    for (const val of Object.values(state.opportunity_states)) {
+      if (val.status === "approved") approved++;
+    }
+  }
+  const pendingApproval = opps
+    .filter((o) => o.decision_tag === "REQUIRES_APPROVAL")
+    .filter((o) => {
+      const stateEntry = state?.opportunity_states[o.id];
+      return !stateEntry || stateEntry.status !== "approved";
+    }).length;
+
+  // Needs attention: REQUIRES_APPROVAL + INVESTIGATE, newest first
+  const needsAttention = opps
+    .filter((o) => o.decision_tag === "REQUIRES_APPROVAL" || o.decision_tag === "INVESTIGATE")
+    .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
+    .slice(0, 10)
+    .map((o) => ({
+      id: o.id,
+      subject: o.subject,
+      ts: o.ts,
+      tag: o.decision_tag,
+      scores: o.scores,
+      highStakes: o.high_stakes,
+      lane: o.lane,
+    }));
+
+  // Auto-handled: MONITOR, newest first
+  const autoHandled = opps
+    .filter((o) => o.decision_tag === "MONITOR")
+    .sort((a, b) => new Date(b.ts).getTime() - new Date(a.ts).getTime())
+    .slice(0, 5)
+    .map((o) => ({
+      id: o.id,
+      subject: o.subject,
+      ts: o.ts,
+      tag: o.decision_tag,
+      scores: o.scores,
+      lane: o.lane,
+    }));
+
+  return {
+    sources: {
+      dropQueue: { count: dropQueueCount, oldestTs: oldestDrop },
+      discovered,
+      queueDigest,
+      curated,
+    },
+    triage,
+    decisions: { approved, pendingApproval },
+    needsAttention,
+    autoHandled,
+  };
 }
 
 export async function checkHealth(): Promise<HealthStatus> {

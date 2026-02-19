@@ -136,3 +136,46 @@ export interface PipelineStage {
   count: number;
   items: { id: string; subject: string; ts: string }[];
 }
+
+// ---- Pipeline Overview (redesigned) ----
+export interface PipelineOverview {
+  // Where items come from
+  sources: {
+    dropQueue: { count: number; oldestTs: string | null };
+    discovered: number;
+    queueDigest: number;
+    curated: number;
+  };
+  // How the system classified them
+  triage: {
+    monitor: number;
+    investigate: number;
+    requiresApproval: number;
+    ignore: number;
+    total: number;
+  };
+  // What you've acted on
+  decisions: {
+    approved: number;
+    pendingApproval: number;
+  };
+  // Recent items needing attention
+  needsAttention: {
+    id: string;
+    subject: string;
+    ts: string;
+    tag: string;
+    scores: { opportunity: number; truth: number; execution: number; risk: number };
+    highStakes: boolean;
+    lane: string;
+  }[];
+  // Recent auto-handled items (MONITOR/INVESTIGATE)
+  autoHandled: {
+    id: string;
+    subject: string;
+    ts: string;
+    tag: string;
+    scores: { opportunity: number; truth: number; execution: number; risk: number };
+    lane: string;
+  }[];
+}
