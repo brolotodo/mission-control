@@ -280,16 +280,42 @@ export async function checkHealth(): Promise<HealthStatus> {
   const enabledJobs = jobs.filter((j) => j.enabled);
   const erroredJobs = enabledJobs.filter((j) => j.state.lastStatus === "error");
 
-  // Recent gateway errors
-  const errors = readGatewayErrors(100);
+  // Recent gateway errors — read recent lines, deduplicate by error type
+  const gwLines = readGatewayErrors(2000);
   const oneHourAgo = Date.now() - 3600000;
-  const recentErrors = errors.filter((line) => {
-    const match = line.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
-    if (match) {
-      return new Date(match[0]).getTime() > oneHourAgo;
+  let recentLines = 0;
+  let recentWarnings = 0;
+  const errorBuckets: Record<string, number> = {};
+  for (const line of gwLines) {
+    const tsMatch = line.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})/);
+    if (!tsMatch) continue;
+    const lineTime = new Date(tsMatch[1]).getTime();
+    if (lineTime <= oneHourAgo) continue;
+    recentLines++;
+    // Extract the error= value if present
+    const errMatch = line.match(/error="([^"]+)"/);
+    if (errMatch) {
+      // Normalize: strip variable parts like durations, session IDs
+      let key = errMatch[1]
+        .replace(/durationMs=\d+/g, "")
+        .replace(/lane=\S+/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      // Shorten to first meaningful phrase
+      if (key.includes("rate limit")) key = "API rate limit reached";
+      else if (key.includes("timed out")) key = "LLM request timed out";
+      else if (key.includes("API key")) key = "Invalid API key configured";
+      else if (key.length > 60) key = key.slice(0, 60) + "...";
+      errorBuckets[key] = (errorBuckets[key] || 0) + 1;
+    } else {
+      recentWarnings++;
     }
-    return false;
-  }).length;
+  }
+  const totalErrors = Object.values(errorBuckets).reduce((a, b) => a + b, 0);
+  // Sort buckets by count descending
+  const errorTypes = Object.entries(errorBuckets)
+    .sort((a, b) => b[1] - a[1])
+    .map(([message, count]) => ({ message, count }));
 
   return {
     ollama: { up: ollamaUp, models: ollamaModels },
@@ -299,6 +325,6 @@ export async function checkHealth(): Promise<HealthStatus> {
       errored: erroredJobs.length,
       lastErrors: erroredJobs.map((j) => ({ name: j.name, error: j.state.lastError || "unknown" })),
     },
-    gateway: { recentErrors },
+    gateway: { recentErrors: totalErrors, recentWarnings, errorTypes },
   };
 }

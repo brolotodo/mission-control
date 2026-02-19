@@ -128,7 +128,7 @@ export interface ActivityEvent {
 export interface HealthStatus {
   ollama: { up: boolean; models: string[] };
   cronJobs: { total: number; enabled: number; errored: number; lastErrors: { name: string; error: string }[] };
-  gateway: { recentErrors: number };
+  gateway: { recentErrors: number; recentWarnings: number; errorTypes: { message: string; count: number }[] };
 }
 
 export interface PipelineStage {
