@@ -116,6 +116,81 @@ export interface DropQueue {
   };
 }
 
+// ---- Portfolio / Trading ----
+export interface TradeRecord {
+  timestamp: string;
+  side: "SELL" | "COVER" | "BUY" | "SHORT";
+  price: number;
+  size: number;
+  reason: string;
+  pnl: number;
+  gross_pnl?: number;
+  fee?: number;
+  net_pnl?: number;
+  strategy: string;
+}
+
+export interface OpenPosition {
+  id: string;
+  side: "LONG" | "SHORT";
+  size_usd: number;
+  entry: number;
+  strategy: string;
+  opened_at: string;
+  take_profit_pct: number;
+  stop_loss_pct: number;
+  high_since_entry: number;
+}
+
+export interface TradingSnapshot {
+  price: number;
+  action: string;
+  reason: string;
+  positions: number;
+  total_pnl: number;
+  daily_pnl: number;
+  daily_trades: number;
+  features: {
+    regime: string;
+    z_score: number;
+    momentum_pct: number;
+    volatility_pct: number;
+    sma_20: number;
+    price_above_sma20: boolean;
+  };
+  risk_metrics: {
+    sharpe_ratio: number;
+    profit_factor: number;
+    fee_adjusted_expectancy: number;
+    max_drawdown_pct: number;
+  };
+}
+
+export interface PortfolioData {
+  lastPrice: number;
+  lastPriceTimestamp: string;
+  botPaused: boolean;
+  killSwitch: boolean;
+  dashboardVersion: string;
+  // Open positions
+  positions: OpenPosition[];
+  // Completed trades
+  trades: TradeRecord[];
+  tradeStats: {
+    total: number;
+    wins: number;
+    losses: number;
+    winRate: number;
+    totalPnl: number;
+    avgWin: number;
+    avgLoss: number;
+    todayPnl: number;
+    todayTrades: number;
+  };
+  // Live snapshot from trading log
+  snapshot: TradingSnapshot | null;
+}
+
 // ---- Dashboard Panel Data ----
 export interface ActivityEvent {
   timestamp: string;

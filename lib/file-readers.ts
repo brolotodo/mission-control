@@ -10,6 +10,10 @@ import type {
   HealthStatus,
   PipelineStage,
   PipelineOverview,
+  TradeRecord,
+  OpenPosition,
+  TradingSnapshot,
+  PortfolioData,
 } from "./types";
 
 function readJSON<T>(filePath: string): T | null {
@@ -257,6 +261,74 @@ export function buildPipelineOverview(): PipelineOverview {
     decisions: { approved, pendingApproval },
     needsAttention,
     autoHandled,
+  };
+}
+
+export function buildPortfolioData(): PortfolioData | null {
+  const state = readMissionControlState();
+  if (!state) return null;
+
+  // Read paper trading state for positions and completed trades
+  const ptState = readJSON<{
+    positions: OpenPosition[];
+    trades: TradeRecord[];
+  }>(PATHS.paperTradingState);
+
+  const positions = ptState?.positions ?? [];
+  const trades = ptState?.trades ?? [];
+
+  // Compute trade stats
+  const wins = trades.filter((t) => t.pnl > 0);
+  const losses = trades.filter((t) => t.pnl <= 0);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayTrades = trades.filter((t) => t.timestamp.startsWith(todayStr));
+
+  const tradeStats = {
+    total: trades.length,
+    wins: wins.length,
+    losses: losses.length,
+    winRate: trades.length > 0 ? Math.round((wins.length / trades.length) * 1000) / 10 : 0,
+    totalPnl: trades.reduce((s, t) => s + t.pnl, 0),
+    avgWin: wins.length > 0 ? wins.reduce((s, t) => s + t.pnl, 0) / wins.length : 0,
+    avgLoss: losses.length > 0 ? losses.reduce((s, t) => s + t.pnl, 0) / losses.length : 0,
+    todayPnl: todayTrades.reduce((s, t) => s + t.pnl, 0),
+    todayTrades: todayTrades.length,
+  };
+
+  // Read latest snapshot from trading log (last line)
+  let snapshot: TradingSnapshot | null = null;
+  try {
+    const raw = fs.readFileSync(PATHS.paperTradingLog, "utf-8");
+    const lines = raw.trim().split("\n");
+    const lastLine = lines[lines.length - 1];
+    if (lastLine) {
+      const parsed = JSON.parse(lastLine);
+      snapshot = {
+        price: parsed.price,
+        action: parsed.action,
+        reason: parsed.reason,
+        positions: parsed.positions,
+        total_pnl: parsed.total_pnl,
+        daily_pnl: parsed.daily_pnl,
+        daily_trades: parsed.daily_trades,
+        features: parsed.features,
+        risk_metrics: parsed.risk_metrics,
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    lastPrice: state.last_price,
+    lastPriceTimestamp: state.last_price_timestamp,
+    botPaused: state.bot_paused,
+    killSwitch: state.kill_switch,
+    dashboardVersion: state.dashboard_version,
+    positions,
+    trades: trades.slice(-10).reverse(), // last 10, newest first
+    tradeStats,
+    snapshot,
   };
 }
 
