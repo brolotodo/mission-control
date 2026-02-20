@@ -4,7 +4,11 @@ import { useState, useEffect } from 'react';
 const ROLES = ['Operator','Trader','Researcher','Dev'] as const;
 
 export default function RoleSwitcher(){
-  const [role,setRole]=useState<string>(()=>localStorage.getItem('iroh.role')||'Operator');
+  const [role,setRole]=useState<string>('Operator');
+  useEffect(()=>{
+    const saved = localStorage.getItem('iroh.role');
+    if (saved) setRole(saved);
+  }, []);
   useEffect(()=>{localStorage.setItem('iroh.role',role)},[role]);
   return (
     <div className="flex items-center gap-2">

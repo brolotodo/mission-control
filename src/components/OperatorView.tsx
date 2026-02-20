@@ -6,14 +6,20 @@ import InboxPanel from "@/components/InboxPanel";
 import { usePolling } from "@/hooks/usePolling";
 import OnboardingTour from "@/src/components/OnboardingTour";
 
+interface HealthData {
+  gateway?: {
+    recentErrors?: number;
+  };
+}
+
 export default function OperatorView(){
-  const { data } = usePolling('/api/health', 60_000);
+  const { data } = usePolling<HealthData>('/api/health', 60_000);
   return (
     <div className="space-y-4">
       <OnboardingTour />
       <div className="flex items-center justify-between">
         <div>
-          <StatusPill status={data?.gateway?.recentErrors>0? 'warning':'ok'} lastChecked={new Date().toISOString()} summary={data? 'Morning pipeline OK' : 'Loading...'} />
+          <StatusPill status={(data?.gateway?.recentErrors ?? 0) > 0 ? 'warning':'ok'} lastChecked={new Date().toISOString()} summary={data ? 'Morning pipeline OK' : 'Loading...'} />
         </div>
       </div>
 

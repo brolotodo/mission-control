@@ -1,8 +1,19 @@
 "use client";
 import { usePolling } from "@/hooks/usePolling";
 
+interface PipelineItem {
+  source?: string;
+  gist?: string;
+  title?: string;
+  recommendation?: 'Investigate' | 'Monitor' | 'Ignore';
+}
+
+interface PipelineData {
+  items?: PipelineItem[];
+}
+
 export default function InboxPanel() {
-  const { data } = usePolling('/api/pipeline', 60_000);
+  const { data } = usePolling<PipelineData>('/api/pipeline', 60_000);
   const items = data?.items || [];
   
   return (
